@@ -7,6 +7,7 @@ import makeWASocket, {
 import pino from "pino";
 import qrcode from "qrcode-terminal";
 import "dotenv/config";
+import { registerExtraCommands } from "./extra-commands.js";
 
 const PREFIX = process.env.PREFIX || ".";
 const BOT_NAME = process.env.BOT_NAME || "PAPA NOEL";
@@ -15,8 +16,8 @@ const logger = pino({ level: process.env.LOG_LEVEL || "silent" });
 const startedAt = Date.now();
 
 const commands = new Map();
-const register = (names, handler, description, category = "GENERAL", ownerOnly = false, groupOnly = false) => {
-  for (const name of names.split(" ")) commands.set(name, { handler, description, category, ownerOnly, groupOnly });
+const register = (names, handler, description, category = "GENERAL", ownerOnly = false, groupOnly = false, adminOnly = false) => {
+  for (const name of names.split(" ")) commands.set(name, { handler, description, category, ownerOnly, groupOnly, adminOnly });
 };
 const text = (value) => String(value ?? "");
 const getTarget = (message, args) => {
@@ -193,6 +194,8 @@ register("dice", async ({ sock, chat }) => {
   await sock.sendMessage(chat, { text: `🎲 You rolled a ${1 + Math.floor(Math.random() * 6)}` });
 }, "Roll a dice");
 
+registerExtraCommands(register);
+
 async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState(process.env.SESSION_DIR || "session");
   const { version } = await fetchLatestBaileysVersion();
@@ -262,6 +265,10 @@ async function startBot() {
           await sock.sendMessage(chat, { text: "⛔ Owner only command." });
           continue;
         }
+        if (command.adminOnly && !isAdmin && !owner) {
+          await sock.sendMessage(chat, { text: "⛔ Only group admins can use this command." });
+          continue;
+        }
         if (command.category === "GROUP" && !isAdmin && !owner) {
           await sock.sendMessage(chat, { text: "⛔ Only group admins can use this command." });
           continue;
@@ -270,7 +277,7 @@ async function startBot() {
           await sock.sendMessage(chat, { text: "⚠️ Please make the bot a group admin first." });
           continue;
         }
-        await command.handler({ sock, chat, sender, message, args, metadata, owner });
+        await command.handler({ sock, chat, sender, message, args, metadata, owner, commandCount: commands.size, startedAt, prefix: PREFIX });
       } catch (error) {
         console.error(`Command .${name} failed:`, error?.message || error);
         await sock.sendMessage(chat, { text: "❌ Command failed. Check the bot logs and try again." });
