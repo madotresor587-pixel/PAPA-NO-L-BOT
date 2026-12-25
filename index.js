@@ -69,7 +69,7 @@ register("jid", async ({ sock, chat, sender }) => {
 register("groupinfo", async ({ sock, chat }) => {
   const meta = await sock.groupMetadata(chat);
   await sock.sendMessage(chat, { text: `👥 *GROUP INFO*\nName: ${meta.subject}\nMembers: ${meta.participants.length}\nGroup ID: ${chat}` });
-}, "Show group details", "GROUP", false, true);
+}, "Show group details", "GENERAL", false, true);
 
 register("tagall", async ({ sock, chat, args, metadata }) => {
   const members = metadata.participants.map(p => p.id);
@@ -150,10 +150,18 @@ register("setdesc", async ({ sock, chat, args }) => {
 }, "Change group description", "GROUP", false, true);
 
 register("delete del", async ({ sock, chat, message, sender }) => {
-  const key = message.message?.extendedTextMessage?.contextInfo?.stanzaId;
-  const participant = message.message?.extendedTextMessage?.contextInfo?.participant || sender;
+  const context = message.message?.extendedTextMessage?.contextInfo;
+  const key = context?.stanzaId;
+  const participant = context?.participant || sender;
   if (!key) return sock.sendMessage(chat, { text: "Reply to a message with .delete" });
-  await sock.sendMessage(chat, { delete: { remoteJid: chat, fromMe: participant === sender, id: key, participant } });
+  const botJid = jidNormalizedUser(sock.user.id);
+  const authorJid = jidNormalizedUser(participant);
+  await sock.sendMessage(chat, { delete: {
+    remoteJid: chat,
+    fromMe: authorJid === botJid,
+    id: key,
+    ...(chat.endsWith("@g.us") ? { participant } : {})
+  } });
 }, "Delete a replied message", "GROUP", false, true);
 
 register("echo say", async ({ sock, chat, args }) => {
