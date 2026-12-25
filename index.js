@@ -1,0 +1,279 @@
+import makeWASocket, {
+  useMultiFileAuthState,
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  jidNormalizedUser
+} from "@whiskeysockets/baileys";
+import pino from "pino";
+import qrcode from "qrcode-terminal";
+import "dotenv/config";
+
+const PREFIX = process.env.PREFIX || ".";
+const BOT_NAME = process.env.BOT_NAME || "PAPA NOEL";
+const OWNER_NUMBER = (process.env.OWNER_NUMBER || "").replace(/\\D/g, "");
+const logger = pino({ level: process.env.LOG_LEVEL || "silent" });
+const startedAt = Date.now();
+
+const commands = new Map();
+const register = (names, handler, description, category = "GENERAL", ownerOnly = false, groupOnly = false) => {
+  for (const name of names.split(" ")) commands.set(name, { handler, description, category, ownerOnly, groupOnly });
+};
+const text = (value) => String(value ?? "");
+const getTarget = (message, args) => {
+  const mentioned = message.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
+  return mentioned[0] || (args[0]?.replace(/[^0-9]/g, "") ? args[0].replace(/[^0-9]/g, "") + "@s.whatsapp.net" : null);
+};
+
+register("menu help", async ({ sock, chat }) => {
+  const categories = {};
+  for (const [name, command] of commands) {
+    (categories[command.category] ||= []).push({ name, description: command.description });
+  }
+  let output = `╭━━━〔 🎅 ${BOT_NAME} 〕━━━╮\n┃ Prefix: ${PREFIX}\n┃ Commands: ${commands.size}\n╰━━━━━━━━━━━━━━━━━━╯\n`;
+  for (const [category, items] of Object.entries(categories)) {
+    output += `\n✦ *${category}*\n`;
+    output += items.map(item => `  • ${PREFIX}${item.name} — ${item.description}`).join("\n") + "\n";
+  }
+  output += "\n✧ Created by MADO";
+  await sock.sendMessage(chat, { text: output });
+}, "Show all commands");
+
+register("ping", async ({ sock, chat }) => {
+  await sock.sendMessage(chat, { text: "🏓 Pong! PAPA NOEL is online." });
+}, "Check bot response");
+
+register("alive", async ({ sock, chat }) => {
+  await sock.sendMessage(chat, { text: `🎅 ${BOT_NAME} is alive and ready!\nPrefix: ${PREFIX}` });
+}, "Check bot status");
+
+register("runtime uptime", async ({ sock, chat }) => {
+  const seconds = Math.floor((Date.now() - startedAt) / 1000);
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  await sock.sendMessage(chat, { text: `⏱️ Runtime: ${days}d ${hours}h ${minutes}m` });
+}, "Show bot uptime");
+
+register("owner", async ({ sock, chat }) => {
+  await sock.sendMessage(chat, { text: OWNER_NUMBER ? `👑 Owner: +${OWNER_NUMBER}` : "Owner number is not configured yet." });
+}, "Show bot owner");
+
+register("info", async ({ sock, chat }) => {
+  await sock.sendMessage(chat, { text: `🎅 *${BOT_NAME}*\nVersion: 1.0.0\nLibrary: Baileys\nPrefix: ${PREFIX}\nCreator: MADO` });
+}, "Show bot information");
+
+register("jid", async ({ sock, chat, sender }) => {
+  await sock.sendMessage(chat, { text: `Chat JID: ${chat}\nYour JID: ${sender}` });
+}, "Show chat and sender IDs");
+
+register("groupinfo", async ({ sock, chat }) => {
+  const meta = await sock.groupMetadata(chat);
+  await sock.sendMessage(chat, { text: `👥 *GROUP INFO*\nName: ${meta.subject}\nMembers: ${meta.participants.length}\nGroup ID: ${chat}` });
+}, "Show group details", "GROUP", false, true);
+
+register("tagall", async ({ sock, chat, args, metadata }) => {
+  const members = metadata.participants.map(p => p.id);
+  const title = args.join(" ") || "Attention everyone!";
+  await sock.sendMessage(chat, { text: `📢 *${title}*\n\n${members.map(id => "@" + id.split("@")[0]).join(" ")}`, mentions: members });
+}, "Mention all group members", "GROUP", false, true);
+
+register("hidetag", async ({ sock, chat, args, metadata }) => {
+  const members = metadata.participants.map(p => p.id);
+  await sock.sendMessage(chat, { text: args.join(" ") || "📢 Attention everyone!", mentions: members });
+}, "Send a hidden group mention", "GROUP", false, true);
+
+register("groupinfo", async ({ sock, chat }) => {
+  const meta = await sock.groupMetadata(chat);
+  await sock.sendMessage(chat, { text: `👥 *GROUP INFO*\nName: ${meta.subject}\nMembers: ${meta.participants.length}\nGroup ID: ${chat}` });
+}, "Show group details", "GROUP", false, true);
+
+register("link grouplink", async ({ sock, chat }) => {
+  const code = await sock.groupInviteCode(chat);
+  await sock.sendMessage(chat, { text: `🔗 Group link: https://chat.whatsapp.com/${code}` });
+}, "Get the group invite link", "GROUP", false, true);
+
+register("revoke", async ({ sock, chat }) => {
+  const code = await sock.groupRevokeInvite(chat);
+  await sock.sendMessage(chat, { text: `♻️ Invite link reset.\nNew link: https://chat.whatsapp.com/${code}` });
+}, "Reset the group invite link", "GROUP", false, true);
+
+register("promote", async ({ sock, chat, message, args }) => {
+  const target = getTarget(message, args);
+  if (!target) return sock.sendMessage(chat, { text: "Tag a member or provide a phone number." });
+  await sock.groupParticipantsUpdate(chat, [target], "promote");
+  await sock.sendMessage(chat, { text: "✅ Member promoted to admin." });
+}, "Promote a member", "GROUP", false, true);
+
+register("demote", async ({ sock, chat, message, args }) => {
+  const target = getTarget(message, args);
+  if (!target) return sock.sendMessage(chat, { text: "Tag a member or provide a phone number." });
+  await sock.groupParticipantsUpdate(chat, [target], "demote");
+  await sock.sendMessage(chat, { text: "✅ Admin demoted." });
+}, "Demote an admin", "GROUP", false, true);
+
+register("kick remove", async ({ sock, chat, message, args }) => {
+  const target = getTarget(message, args);
+  if (!target) return sock.sendMessage(chat, { text: "Tag a member or provide a phone number." });
+  await sock.groupParticipantsUpdate(chat, [target], "remove");
+  await sock.sendMessage(chat, { text: "✅ Member removed." });
+}, "Remove a member", "GROUP", false, true);
+
+register("add", async ({ sock, chat, args }) => {
+  const number = args[0]?.replace(/[^0-9]/g, "");
+  if (!number) return sock.sendMessage(chat, { text: "Usage: .add 1234567890" });
+  await sock.groupParticipantsUpdate(chat, [number + "@s.whatsapp.net"], "add");
+  await sock.sendMessage(chat, { text: "📨 Add request processed." });
+}, "Add a member by number", "GROUP", false, true);
+
+register("open", async ({ sock, chat }) => {
+  await sock.groupSettingUpdate(chat, "not_announcement");
+  await sock.sendMessage(chat, { text: "🔓 Group opened. All members can send messages." });
+}, "Allow all members to send messages", "GROUP", false, true);
+
+register("close", async ({ sock, chat }) => {
+  await sock.groupSettingUpdate(chat, "announcement");
+  await sock.sendMessage(chat, { text: "🔒 Group closed. Only admins can send messages." });
+}, "Allow only admins to send messages", "GROUP", false, true);
+
+register("setname", async ({ sock, chat, args }) => {
+  const name = args.join(" ").trim();
+  if (!name) return sock.sendMessage(chat, { text: "Usage: .setname New group name" });
+  await sock.groupUpdateSubject(chat, name);
+  await sock.sendMessage(chat, { text: "✅ Group name updated." });
+}, "Change group name", "GROUP", false, true);
+
+register("setdesc", async ({ sock, chat, args }) => {
+  const description = args.join(" ").trim();
+  if (!description) return sock.sendMessage(chat, { text: "Usage: .setdesc New group description" });
+  await sock.groupUpdateDescription(chat, description);
+  await sock.sendMessage(chat, { text: "✅ Group description updated." });
+}, "Change group description", "GROUP", false, true);
+
+register("delete del", async ({ sock, chat, message, sender }) => {
+  const key = message.message?.extendedTextMessage?.contextInfo?.stanzaId;
+  const participant = message.message?.extendedTextMessage?.contextInfo?.participant || sender;
+  if (!key) return sock.sendMessage(chat, { text: "Reply to a message with .delete" });
+  await sock.sendMessage(chat, { delete: { remoteJid: chat, fromMe: participant === sender, id: key, participant } });
+}, "Delete a replied message", "GROUP", false, true);
+
+register("echo say", async ({ sock, chat, args }) => {
+  const value = args.join(" ").trim();
+  if (!value) return sock.sendMessage(chat, { text: "Usage: .say Hello everyone!" });
+  await sock.sendMessage(chat, { text: value });
+}, "Repeat your text");
+
+register("reverse", async ({ sock, chat, args }) => {
+  await sock.sendMessage(chat, { text: args.join(" ").split("").reverse().join("") || "Usage: .reverse hello" });
+}, "Reverse text");
+
+register("count", async ({ sock, chat, args }) => {
+  const value = args.join(" ");
+  await sock.sendMessage(chat, { text: `Characters: ${value.length}\nWords: ${value.trim() ? value.trim().split(/\\s+/).length : 0}` });
+}, "Count characters and words");
+
+register("choose", async ({ sock, chat, args }) => {
+  const choices = args.join(" ").split("|").map(x => x.trim()).filter(Boolean);
+  if (choices.length < 2) return sock.sendMessage(chat, { text: "Usage: .choose tea | coffee" });
+  await sock.sendMessage(chat, { text: `🎯 I choose: *${choices[Math.floor(Math.random() * choices.length)]}*` });
+}, "Choose between options");
+
+register("coinflip", async ({ sock, chat }) => {
+  await sock.sendMessage(chat, { text: Math.random() < 0.5 ? "🪙 Heads!" : "🪙 Tails!" });
+}, "Flip a coin");
+
+register("dice", async ({ sock, chat }) => {
+  await sock.sendMessage(chat, { text: `🎲 You rolled a ${1 + Math.floor(Math.random() * 6)}` });
+}, "Roll a dice");
+
+async function startBot() {
+  const { state, saveCreds } = await useMultiFileAuthState(process.env.SESSION_DIR || "session");
+  const { version } = await fetchLatestBaileysVersion();
+  const sock = makeWASocket({
+    version,
+    auth: state,
+    logger,
+    printQRInTerminal: false,
+    browser: ["PAPA NOEL", "Chrome", "1.0.0"],
+    markOnlineOnConnect: false
+  });
+
+  sock.ev.on("creds.update", saveCreds);
+  sock.ev.on("connection.update", ({ connection, lastDisconnect, qr }) => {
+    if (qr) {
+      console.log("\nScan this QR code with WhatsApp:\n");
+      qrcode.generate(qr, { small: true });
+    }
+    if (connection === "open") console.log(`🎅 ${BOT_NAME} connected successfully!`);
+    if (connection === "close") {
+      const code = lastDisconnect?.error?.output?.statusCode;
+      if (code !== DisconnectReason.loggedOut) {
+        console.log("Connection lost. Reconnecting...");
+        setTimeout(startBot, 3000);
+      } else {
+        console.log("Session logged out. Delete the session folder and reconnect.");
+      }
+    }
+  });
+
+  sock.ev.on("messages.upsert", async ({ messages, type }) => {
+    if (type !== "notify") return;
+    for (const message of messages) {
+      if (!message.message || message.key.fromMe) continue;
+      const chat = message.key.remoteJid;
+      if (!chat || chat === "status@broadcast") continue;
+      const sender = jidNormalizedUser(message.key.participant || message.key.remoteJid);
+      const raw = message.message.conversation ||
+        message.message.extendedTextMessage?.text ||
+        message.message.imageMessage?.caption ||
+        message.message.videoMessage?.caption || "";
+      if (!raw.startsWith(PREFIX)) continue;
+
+      const [name, ...args] = raw.slice(PREFIX.length).trim().split(/\s+/);
+      const command = commands.get((name || "").toLowerCase());
+      if (!command) continue;
+
+      try {
+        const isGroup = chat.endsWith("@g.us");
+        if (command.groupOnly && !isGroup) {
+          await sock.sendMessage(chat, { text: "This command can only be used in groups." });
+          continue;
+        }
+        const owner = OWNER_NUMBER && sender.split("@")[0] === OWNER_NUMBER;
+        let metadata = null;
+        let isAdmin = false;
+        let isBotAdmin = false;
+        if (isGroup) {
+          metadata = await sock.groupMetadata(chat);
+          const participant = metadata.participants.find(p => jidNormalizedUser(p.id) === sender);
+          const botJid = jidNormalizedUser(sock.user.id);
+          const botParticipant = metadata.participants.find(p => jidNormalizedUser(p.id) === botJid);
+          isAdmin = Boolean(participant?.admin);
+          isBotAdmin = Boolean(botParticipant?.admin);
+        }
+        if (command.ownerOnly && !owner) {
+          await sock.sendMessage(chat, { text: "⛔ Owner only command." });
+          continue;
+        }
+        if (command.category === "GROUP" && !isAdmin && !owner) {
+          await sock.sendMessage(chat, { text: "⛔ Only group admins can use this command." });
+          continue;
+        }
+        if (command.category === "GROUP" && !isBotAdmin && !["groupinfo", "tagall", "hidetag", "jid"].includes(name.toLowerCase())) {
+          await sock.sendMessage(chat, { text: "⚠️ Please make the bot a group admin first." });
+          continue;
+        }
+        await command.handler({ sock, chat, sender, message, args, metadata, owner });
+      } catch (error) {
+        console.error(`Command .${name} failed:`, error?.message || error);
+        await sock.sendMessage(chat, { text: "❌ Command failed. Check the bot logs and try again." });
+      }
+    }
+  });
+}
+
+process.on("uncaughtException", error => console.error("Uncaught error:", error));
+process.on("unhandledRejection", error => console.error("Unhandled rejection:", error));
+startBot().catch(error => {
+  console.error("Failed to start PAPA NOEL:", error);
+  process.exitCode = 1;
+});
