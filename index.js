@@ -11,7 +11,7 @@ import { registerExtraCommands } from "./extra-commands.js";
 
 const PREFIX = process.env.PREFIX || ".";
 const BOT_NAME = process.env.BOT_NAME || "PAPA NOEL";
-const OWNER_NUMBER = (process.env.OWNER_NUMBER || "").replace(/\\D/g, "");
+const OWNER_NUMBER = (process.env.OWNER_NUMBER || "").replace(/\D/g, "");
 const logger = pino({ level: process.env.LOG_LEVEL || "silent" });
 const startedAt = Date.now();
 
@@ -177,7 +177,7 @@ register("reverse", async ({ sock, chat, args }) => {
 
 register("count", async ({ sock, chat, args }) => {
   const value = args.join(" ");
-  await sock.sendMessage(chat, { text: `Characters: ${value.length}\nWords: ${value.trim() ? value.trim().split(/\\s+/).length : 0}` });
+  await sock.sendMessage(chat, { text: `Characters: ${value.length}\nWords: ${value.trim() ? value.trim().split(/\s+/).length : 0}` });
 }, "Count characters and words");
 
 register("choose", async ({ sock, chat, args }) => {
