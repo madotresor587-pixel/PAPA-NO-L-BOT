@@ -5,7 +5,7 @@ import makeWASocket, {
   jidNormalizedUser
 } from "@whiskeysockets/baileys";
 import pino from "pino";
-import qrcode from "qrcode-terminal";
+import fs from "node:fs";
 import "dotenv/config";
 import { registerExtraCommands } from "./extra-commands.js";
 
@@ -13,7 +13,17 @@ const PREFIX = process.env.PREFIX || ".";
 const BOT_NAME = process.env.BOT_NAME || "PAPA NOEL";
 const BOT_GROUP_LINK = "https://chat.whatsapp.com/LMLrELCAbV16m4bZM7XqD9?s=cl&p=a&iam=2";
 const BOT_CHANNEL_LINK = "https://whatsapp.com/channel/0029VbETUwd96H4RPPFDru17";
-const OWNER_NUMBER = (process.env.OWNER_NUMBER || "").replace(/\D/g, "");
+const PAIRING_NUMBER = (process.env.PAIRING_NUMBER || "").replace(/\D/g, "");
+const OWNER_NUMBER = (process.env.OWNER_NUMBER || process.env.PAIRING_NUMBER || "").replace(/\D/g, "");
+const MODE_FILE = process.env.MODE_FILE || "bot-mode.json";
+let botMode = "public";
+try {
+  const savedMode = JSON.parse(fs.readFileSync(MODE_FILE, "utf8"));
+  if (savedMode.mode === "public" || savedMode.mode === "self") botMode = savedMode.mode;
+} catch {}
+function saveBotMode() {
+  fs.writeFileSync(MODE_FILE, JSON.stringify({ mode: botMode }, null, 2));
+}
 const logger = pino({ level: process.env.LOG_LEVEL || "silent" });
 const startedAt = Date.now();
 
@@ -61,6 +71,29 @@ register("runtime uptime", async ({ sock, chat }) => {
 register("owner", async ({ sock, chat }) => {
   await sock.sendMessage(chat, { text: OWNER_NUMBER ? `👑 Owner: +${OWNER_NUMBER}` : "Owner number is not configured yet." });
 }, "Show bot owner");
+
+register("mode", async ({ sock, chat, args }) => {
+  const requested = (args[0] || "").toLowerCase();
+  if (!requested) {
+    await sock.sendMessage(chat, { text: \`⚙️ Current mode: \${botMode.toUpperCase()}\nUse .mode public or .mode self\` });
+    return;
+  }
+  if (!["public", "self"].includes(requested)) {
+    await sock.sendMessage(chat, { text: "Usage: .mode public or .mode self" });
+    return;
+  }
+  const previousMode = botMode;
+  botMode = requested;
+  try {
+    saveBotMode();
+  } catch (error) {
+    botMode = previousMode;
+    console.error("Could not save bot mode:", error?.message || error);
+    await sock.sendMessage(chat, { text: "Could not save the mode. Check file permissions." });
+    return;
+  }
+  await sock.sendMessage(chat, { text: \`PAPA NOEL BOT mode changed to \${botMode.toUpperCase()}.\` });
+}, "Show or change PUBLIC/SELF mode", "GENERAL", true);
 
 register("info", async ({ sock, chat }) => {
   await sock.sendMessage(chat, { text: `🎅 *${BOT_NAME}*\\nVersion: 1.0.0\\nLibrary: Baileys\\nPrefix: ${PREFIX}\\nCreator: MADO\\n\\n👥 Group: ${BOT_GROUP_LINK}\\n📢 Channel: ${BOT_CHANNEL_LINK}` });
@@ -220,11 +253,29 @@ async function startBot() {
   });
 
   sock.ev.on("creds.update", saveCreds);
-  sock.ev.on("connection.update", ({ connection, lastDisconnect, qr }) => {
-    if (qr) {
-      console.log("\nScan this QR code with WhatsApp:\n");
-      qrcode.generate(qr, { small: true });
+
+  if (!state.creds.registered) {
+    if (!PAIRING_NUMBER) {
+      console.log("Set PAIRING_NUMBER in .env to receive a WhatsApp pairing code.");
+    } else if (!/^\d{8,15}$/.test(PAIRING_NUMBER)) {
+      console.log("PAIRING_NUMBER must contain 8 to 15 digits, including country code.");
+    } else {
+      setTimeout(async () => {
+        try {
+          const pairingCode = await sock.requestPairingCode(PAIRING_NUMBER);
+          console.log("\n================================");
+          console.log("PAPA NOEL BOT - WHATSAPP PAIRING");
+          console.log("PAIRING CODE:", pairingCode);
+          console.log("Enter it in WhatsApp > Linked devices > Link with phone number.");
+          console.log("================================\n");
+        } catch (error) {
+          console.error("Could not request WhatsApp pairing code:", error?.message || error);
+        }
+      }, 3000);
     }
+  }
+
+  sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
     if (connection === "open") console.log(`🎅 ${BOT_NAME} connected successfully!`);
     if (connection === "close") {
       const code = lastDisconnect?.error?.output?.statusCode;
@@ -238,17 +289,22 @@ async function startBot() {
   });
 
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
-    if (type !== "notify") return;
+    if (type !== "notify" && type !== "append") return;
     for (const message of messages) {
-      if (!message.message || message.key.fromMe) continue;
+      if (!message.message) continue;
       const chat = message.key.remoteJid;
       if (!chat || chat === "status@broadcast") continue;
-      const sender = jidNormalizedUser(message.key.participant || message.key.remoteJid);
+      const sender = message.key.fromMe ? jidNormalizedUser(sock.user.id) : jidNormalizedUser(message.key.participant || message.key.remoteJid);
       const raw = message.message.conversation ||
         message.message.extendedTextMessage?.text ||
         message.message.imageMessage?.caption ||
         message.message.videoMessage?.caption || "";
       if (!raw.startsWith(PREFIX)) continue;
+
+      if (botMode === "self" && !message.key.fromMe) {
+        await sock.sendMessage(chat, { text: "🔒 PAPA NOEL BOT is currently in SELF mode.\n\nOnly the WhatsApp account linked to this bot can use commands.\n\nSwitch to PUBLIC mode to allow everyone to use the bot." });
+        continue;
+      }
 
       const [name, ...args] = raw.slice(PREFIX.length).trim().split(/\s+/);
       const command = commands.get((name || "").toLowerCase());
@@ -260,7 +316,7 @@ async function startBot() {
           await sock.sendMessage(chat, { text: "This command can only be used in groups." });
           continue;
         }
-        const owner = OWNER_NUMBER && sender.split("@")[0] === OWNER_NUMBER;
+        const owner = Boolean(message.key.fromMe || (OWNER_NUMBER && sender.split("@")[0] === OWNER_NUMBER));
         let metadata = null;
         let isAdmin = false;
         let isBotAdmin = false;
