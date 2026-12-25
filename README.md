@@ -16,7 +16,14 @@ nano .env
 npm start
 ```
 
-Set `OWNER_NUMBER` in `.env` to your own WhatsApp number with country code and no plus sign. Scan the QR code from WhatsApp > Linked devices. Keep `session/` and `.env` private; never commit them.
+Set `OWNER_NUMBER` and `PAIRING_NUMBER` in `.env` to your WhatsApp number with country code and digits only. On first connection, the bot prints a pairing code; enter it in WhatsApp > Linked devices > Link with phone number. The bot does not print a QR code. Keep `session/`, `.env`, and `bot-mode.json` private; never commit them.
+
+## Access modes
+- `.mode` shows the current mode.
+- `.mode public` lets everyone use available commands.
+- `.mode self` accepts commands only from the WhatsApp account linked to the bot. Other command attempts receive an English notice.
+
+Only the configured owner can change the mode. The selected mode is saved locally in `bot-mode.json` and is not committed to GitHub.
 
 ## Commands
 Default prefix: `.`
