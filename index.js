@@ -11,6 +11,8 @@ import { registerExtraCommands } from "./extra-commands.js";
 
 const PREFIX = process.env.PREFIX || ".";
 const BOT_NAME = process.env.BOT_NAME || "PAPA NOEL";
+const BOT_GROUP_LINK = "https://chat.whatsapp.com/LMLrELCAbV16m4bZM7XqD9?s=cl&p=a&iam=2";
+const BOT_CHANNEL_LINK = "https://whatsapp.com/channel/0029VbETUwd96H4RPPFDru17";
 const OWNER_NUMBER = (process.env.OWNER_NUMBER || "").replace(/\D/g, "");
 const logger = pino({ level: process.env.LOG_LEVEL || "silent" });
 const startedAt = Date.now();
@@ -35,6 +37,7 @@ register("menu help", async ({ sock, chat }) => {
     output += `\n✦ *${category}*\n`;
     output += items.map(item => `  • ${PREFIX}${item.name} — ${item.description}`).join("\n") + "\n";
   }
+  output += `\n\n👥 Official group: ${BOT_GROUP_LINK}\n📢 Official channel: ${BOT_CHANNEL_LINK}`;
   output += "\n✧ Created by MADO";
   await sock.sendMessage(chat, { text: output });
 }, "Show all commands");
@@ -60,8 +63,16 @@ register("owner", async ({ sock, chat }) => {
 }, "Show bot owner");
 
 register("info", async ({ sock, chat }) => {
-  await sock.sendMessage(chat, { text: `🎅 *${BOT_NAME}*\nVersion: 1.0.0\nLibrary: Baileys\nPrefix: ${PREFIX}\nCreator: MADO` });
+  await sock.sendMessage(chat, { text: `🎅 *${BOT_NAME}*\\nVersion: 1.0.0\\nLibrary: Baileys\\nPrefix: ${PREFIX}\\nCreator: MADO\\n\\n👥 Group: ${BOT_GROUP_LINK}\\n📢 Channel: ${BOT_CHANNEL_LINK}` });
 }, "Show bot information");
+
+register("group", async ({ sock, chat }) => {
+  await sock.sendMessage(chat, { text: `👥 *PAPA NOEL OFFICIAL GROUP*\\n${BOT_GROUP_LINK}` });
+}, "Get the official bot group link");
+
+register("channel", async ({ sock, chat }) => {
+  await sock.sendMessage(chat, { text: `📢 *PAPA NOEL OFFICIAL CHANNEL*\\n${BOT_CHANNEL_LINK}` });
+}, "Get the official bot channel link");
 
 register("jid", async ({ sock, chat, sender }) => {
   await sock.sendMessage(chat, { text: `Chat JID: ${chat}\nYour JID: ${sender}` });
