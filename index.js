@@ -75,7 +75,7 @@ register("owner", async ({ sock, chat }) => {
 register("mode", async ({ sock, chat, args }) => {
   const requested = (args[0] || "").toLowerCase();
   if (!requested) {
-    await sock.sendMessage(chat, { text: \`⚙️ Current mode: \${botMode.toUpperCase()}\nUse .mode public or .mode self\` });
+    await sock.sendMessage(chat, { text: "⚙️ Current mode: " + botMode.toUpperCase() + "\nUse .mode public or .mode self" });
     return;
   }
   if (!["public", "self"].includes(requested)) {
@@ -92,7 +92,7 @@ register("mode", async ({ sock, chat, args }) => {
     await sock.sendMessage(chat, { text: "Could not save the mode. Check file permissions." });
     return;
   }
-  await sock.sendMessage(chat, { text: \`PAPA NOEL BOT mode changed to \${botMode.toUpperCase()}.\` });
+  await sock.sendMessage(chat, { text: "PAPA NOEL BOT mode changed to " + botMode.toUpperCase() + "." });
 }, "Show or change PUBLIC/SELF mode", "GENERAL", true);
 
 register("info", async ({ sock, chat }) => {
