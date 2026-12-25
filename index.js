@@ -85,7 +85,7 @@ register("hidetag", async ({ sock, chat, args, metadata }) => {
 register("groupinfo", async ({ sock, chat }) => {
   const meta = await sock.groupMetadata(chat);
   await sock.sendMessage(chat, { text: `👥 *GROUP INFO*\nName: ${meta.subject}\nMembers: ${meta.participants.length}\nGroup ID: ${chat}` });
-}, "Show group details", "GROUP", false, true);
+}, "Show group details", "GENERAL", false, true);
 
 register("link grouplink", async ({ sock, chat }) => {
   const code = await sock.groupInviteCode(chat);
