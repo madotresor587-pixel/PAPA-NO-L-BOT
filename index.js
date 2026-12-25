@@ -87,10 +87,12 @@ register("menu help all-menu bot-menu", async ({ sock, chat }) => {
   output += "┃  ۞  │ ➤ BOT DEV CREATED BY MADO\n";
   output += "┗━━━━━━━━━━━━━━━━━━文";
 
-  const banner = process.env.BOT_BANNER_URL || "";
-  if (banner && /^https:\/\//i.test(banner)) {
-    await sock.sendMessage(chat, { image: { url: banner }, caption: info });
-    await sock.sendMessage(chat, { text: output });
+  const bannerPath = new URL("./assets/papa-noel-banner.webp", import.meta.url);
+  if (fs.existsSync(bannerPath)) {
+    await sock.sendMessage(chat, {
+      image: fs.readFileSync(bannerPath),
+      caption: output
+    });
   } else {
     await sock.sendMessage(chat, { text: output });
   }
