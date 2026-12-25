@@ -37,20 +37,50 @@ const getTarget = (message, args) => {
   return mentioned[0] || (args[0]?.replace(/[^0-9]/g, "") ? args[0].replace(/[^0-9]/g, "") + "@s.whatsapp.net" : null);
 };
 
-register("menu help", async ({ sock, chat }) => {
+register("menu help all-menu bot-menu", async ({ sock, chat }) => {
   const categories = {};
   for (const [name, command] of commands) {
-    (categories[command.category] ||= []).push({ name, description: command.description });
+    if (["GENERAL", "GROUP", "TEXT", "FUN", "MATH", "RANDOM", "DATE", "CONVERT", "ADMIN", "OWNER"].includes(command.category)) {
+      (categories[command.category] ||= []).push(name);
+    }
   }
-  let output = `╭━━━〔 🎅 ${BOT_NAME} 〕━━━╮\n┃ Prefix: ${PREFIX}\n┃ Commands: ${commands.size}\n╰━━━━━━━━━━━━━━━━━━╯\n`;
+  const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+  const uptime = [Math.floor(elapsed / 86400) + "d", Math.floor((elapsed % 86400) / 3600) + "h", Math.floor((elapsed % 3600) / 60) + "m"].join(" ");
+  const today = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" });
+  const info = [
+    "╭━━〔 INFO BOT 〕",
+    "┃ 👑 CRÉATEUR : MADO",
+    "┃ ⚙️ VERSION : 1.0.0",
+    "┃ ➤ PREFIXE : " + PREFIX,
+    "┃ 📅 DATE : " + today,
+    "┃ ⏱️ UPTIME : " + uptime,
+    "┃ 🟢 MODE : " + (botMode === "public" ? "🌐 Public" : "🔒 Self"),
+    "╰━━━━━━━━━━━━━━",
+    "",
+    "╭━━〔 PAPA NOEL BOT 〕",
+    "┃ ✦ MAIN HUB",
+    "┃ ➤ " + PREFIX + "menu",
+    "┃ ➤ " + PREFIX + "info",
+    "┃ ➤ " + PREFIX + "ping",
+    "╰━━━━━━━━━━━━━━"
+  ].join("\n");
+  let output = info + "\n\n";
   for (const [category, items] of Object.entries(categories)) {
-    output += `\n✦ *${category}*\n`;
-    output += items.map(item => `  • ${PREFIX}${item.name} — ${item.description}`).join("\n") + "\n";
+    output += "╭━━〔 " + category + " 〕\n";
+    output += items.map(name => "┃ ➤ " + PREFIX + name).join("\n");
+    output += "\n╰━━━━━━━━━━━━━━\n\n";
   }
-  output += `\n\n👥 Official group: ${BOT_GROUP_LINK}\n📢 Official channel: ${BOT_CHANNEL_LINK}`;
-  output += "\n✧ Created by MADO";
-  await sock.sendMessage(chat, { text: output });
-}, "Show all commands");
+  output += "📢 CHANNEL : " + BOT_CHANNEL_LINK + "\n";
+  output += "👥 GROUPE : " + BOT_GROUP_LINK + "\n";
+  output += "✦ BOT DEV CRÉÉ PAR MADO";
+  const banner = process.env.BOT_BANNER_URL || "";
+  if (banner && /^https:\/\//i.test(banner)) {
+    await sock.sendMessage(chat, { image: { url: banner }, caption: info });
+    await sock.sendMessage(chat, { text: output });
+  } else {
+    await sock.sendMessage(chat, { text: output });
+  }
+}, "Show the PAPA NOEL BOT dashboard");
 
 register("ping", async ({ sock, chat }) => {
   await sock.sendMessage(chat, { text: "🏓 Pong! PAPA NOEL is online." });
@@ -96,7 +126,26 @@ register("mode", async ({ sock, chat, args }) => {
 }, "Show or change PUBLIC/SELF mode", "GENERAL", true);
 
 register("info", async ({ sock, chat }) => {
-  await sock.sendMessage(chat, { text: `🎅 *${BOT_NAME}*\\nVersion: 1.0.0\\nLibrary: Baileys\\nPrefix: ${PREFIX}\\nCreator: MADO\\n\\n👥 Group: ${BOT_GROUP_LINK}\\n📢 Channel: ${BOT_CHANNEL_LINK}` });
+  const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+  const uptime = Math.floor(elapsed / 3600) + "h " + Math.floor((elapsed % 3600) / 60) + "m";
+  const today = new Date().toLocaleDateString("fr-FR");
+  const output = [
+    "╭━━〔 INFO BOT 〕",
+    "┃ 👑 CRÉATEUR : MADO",
+    "┃ ⚙️ VERSION : 1.0.0",
+    "┃ ➤ PREFIXE : " + PREFIX,
+    "┃ 📅 DATE : " + today,
+    "┃ ⏱️ UPTIME : " + uptime,
+    "┃ 🌐 MODE : " + (botMode === "public" ? "PUBLIC" : "SELF"),
+    "╰━━━━━━━━━━━━━━",
+    "",
+    "PAPA NOEL BOT — BOT WHATSAPP DEV",
+    "Créé par MADO",
+    "",
+    "📢 CHANNEL : " + BOT_CHANNEL_LINK,
+    "👥 GROUPE : " + BOT_GROUP_LINK
+  ].join("\n");
+  await sock.sendMessage(chat, { text: output });
 }, "Show bot information");
 
 register("group", async ({ sock, chat }) => {
