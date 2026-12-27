@@ -437,24 +437,33 @@ register("dice", async ({ sock, chat }) => {
 
 
 register("pair", async ({ sock, chat, sender }) => {
-  if (chat.endsWith("@g.us")) {
-    await sock.sendMessage(chat, {
-      text: "🔒 Please use .pair in a private chat with PAPA NOEL."
-    });
+  if (!chat || chat.endsWith("@g.us") || chat === "status@broadcast") {
+    if (chat) {
+      await sock.sendMessage(chat, {
+        text: "🔒 Please send .pair in a private chat with PAPA NOEL."
+      });
+    }
     return;
   }
 
-  if (chat.endsWith("@g.us") || chat === "status@broadcast" || !sender) {
+  if (!sender) {
     await sock.sendMessage(chat, {
-      text: "❌ Pairing is only available from your own private WhatsApp account."
+      text: "❌ I could not verify the WhatsApp account that sent this request."
     });
     return;
   }
 
   await sock.sendMessage(chat, {
-    text: "🎅 PAPA NOEL — DEVICE LINKING\\n\\nYour request has been received.\\n\\nThis version does not generate pairing codes. Never share your WhatsApp linking code."
+    text: [
+      "🎅 PAPA NOEL — DEVICE LINKING",
+      "",
+      "Your request was received in this private chat.",
+      "",
+      "This version does not create or store companion-device sessions.",
+      "Never share a WhatsApp linking code with another person."
+    ].join("\n")
   });
-}, "Request secure device linking");
+}, "Show secure device-linking information");
 
 registerExtraCommands(register);
 
