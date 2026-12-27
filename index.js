@@ -3,13 +3,13 @@ import makeWASocket, {
   DisconnectReason,
   fetchLatestBaileysVersion,
   jidNormalizedUser
-} from "@whiskeysockets/baileys";
+} from "baileys";
 import pino from "pino";
 import fs from "node:fs";
 import "dotenv/config";
-import { registerExtraCommands } from "./extra-commands.js";
+import { registerExtraCommands, getStatusSettings, rememberStatusReaction } from "./extra-commands.js";
 
-const PREFIX = process.env.PREFIX || ".";
+const PREFIX = process.env.BOT_PREFIX || ".";
 const BOT_NAME = process.env.BOT_NAME || "PAPA NOEL";
 const BOT_GROUP_LINK = "https://chat.whatsapp.com/LMLrELCAbV16m4bZM7XqD9?s=cl&p=a&iam=2";
 const BOT_CHANNEL_LINK = "https://whatsapp.com/channel/0029VbETUwd96H4RPPFDru17";
@@ -28,6 +28,30 @@ const logger = pino({ level: process.env.LOG_LEVEL || "silent" });
 const startedAt = Date.now();
 
 const commands = new Map();
+
+// Suivi des accusés de réception des publications de chaîne.
+const newsletterServerIds = new Map();
+const newsletterServerWaiters = new Map();
+
+function waitForNewsletterServerId(jid, messageId, timeout = 12000) {
+  const key = `${jid}|${messageId}`;
+  const existing = newsletterServerIds.get(key);
+  if (existing) return Promise.resolve(existing);
+
+  return new Promise(resolve => {
+    const timer = setTimeout(() => {
+      newsletterServerWaiters.delete(key);
+      resolve(null);
+    }, timeout);
+
+    newsletterServerWaiters.set(key, serverId => {
+      clearTimeout(timer);
+      newsletterServerWaiters.delete(key);
+      resolve(serverId);
+    });
+  });
+}
+
 const register = (names, handler, description, category = "GENERAL", ownerOnly = false, groupOnly = false, adminOnly = false) => {
   for (const name of names.split(" ")) commands.set(name, { handler, description, category, ownerOnly, groupOnly, adminOnly });
 };
@@ -37,69 +61,179 @@ const getTarget = (message, args) => {
   return mentioned[0] || (args[0]?.replace(/[^0-9]/g, "") ? args[0].replace(/[^0-9]/g, "") + "@s.whatsapp.net" : null);
 };
 
+const stylizeCommand = value => [...String(value)].map(char => {
+  const code = char.codePointAt(0);
+  if (code >= 97 && code <= 122) return String.fromCodePoint(0x1D41A + code - 97);
+  if (code >= 65 && code <= 90) return String.fromCodePoint(0x1D400 + code - 65);
+  if (code >= 48 && code <= 57) return String.fromCodePoint(0x1D7CE + code - 48);
+  return char;
+}).join("");
+
 register("menu help all-menu bot-menu", async ({ sock, chat }) => {
   const categories = {};
-  const hiddenCategories = new Set(["BUG", "BUGS", "BUG-MENU"]);
+  const hidden = new Set(["BUG", "BUGS", "BUG-MENU"]);
+  const order = [
+    "MAIN", "AI", "MOVIES", "GAMES", "SPORTS", "TEXT", "TOOLS",
+    "DOWNLOAD", "SHORTENER", "GROUP", "OWNER", "GFX", "UTILITY",
+    "STALK", "FUN", "RANDOM", "CONVERT", "EMOJI", "NEWS",
+    "OTHER", "SCREENSHOT", "CHECK", "TWEET"
+  ];
+
+  const titles = {
+    GENERAL: "MAIN",
+    GROUPINFO: "GROUP"
+  };
+
   for (const [name, command] of commands) {
-    const category = String(command.category || "GENERAL").toUpperCase();
-    if (hiddenCategories.has(category)) continue;
+    let category = String(command.category || "GENERAL").toUpperCase();
+    category = titles[category] || category;
+    if (hidden.has(category)) continue;
     (categories[category] ||= []).push(name);
   }
 
   const elapsed = Math.floor((Date.now() - startedAt) / 1000);
-  const uptime = [Math.floor(elapsed / 86400) + "d", Math.floor((elapsed % 86400) / 3600) + "h", Math.floor((elapsed % 3600) / 60) + "m"].join(" ");
-  const today = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" });
+  const uptime = [
+    Math.floor(elapsed / 86400) + "d",
+    Math.floor((elapsed % 86400) / 3600) + "h",
+    Math.floor((elapsed % 3600) / 60) + "m"
+  ].join(" ");
 
-  const info = [
-    "┃",
-    "┃  ۞ 〔 INFO BOT 〕",
-    "┃",
-    "┃  ۞  ┌──────────────⚡",
-    "┃  ۞  │ ➤ OWNER : MADO",
-    "┃  ۞  │ ➤ VERSION : 1.0.0",
-    "┃  ۞  │ ➤ PREFIX : " + PREFIX,
-    "┃  ۞  │ ➤ DATE : " + today,
-    "┃  ۞  │ ➤ UPTIME : " + uptime,
-    "┃  ۞  │ ➤ MODE : " + (botMode === "public" ? "🌐 PUBLIC" : "🔒 SELF"),
-    "┃  ۞  └──────────────⚡",
-    "┃",
-    "┃  ۞ 〔 PAPA NOEL BOT 〕",
-    "┃",
-    "┃  ۞  ┌──────────────⚡",
-    "┃  ۞  │ ➤ MAIN HUB",
-    "┃  ۞  │ ➤ " + PREFIX + "menu",
-    "┃  ۞  │ ➤ " + PREFIX + "info",
-    "┃  ۞  │ ➤ " + PREFIX + "ping",
-    "┃  ۞  └──────────────⚡",
-    "┃",
-    "┗━━━━━━━━━━━━━━━━━━文"
+  const today = new Date().toLocaleDateString("fr-FR", {
+    weekday: "long",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric"
+  });
+
+  const line = "┆𖤍╭────↯";
+  const bottom = "┆𖤍╰────↯";
+  const footer = "╰┄┄┄┄┄┄┄┄┄┄┄┄┄〩";
+
+  let output = [
+    "> ╭┈〔 𝙸𝙽𝙵𝙾 𝙱𝙾𝚃 〕",
+    line,
+    "┃𖤍│➣ OWNER : MADO",
+    "┃𖤍│➣ BOT : " + BOT_NAME,
+    "┃𖤍│➣ VERSION : 1.0.0",
+    "┃𖤍│➣ COMMANDS : " + commands.size,
+    "┃𖤍│➣ PREFIX : " + PREFIX,
+    "┃𖤍│➣ DATE : " + today,
+    "┃𖤍│➣ UPTIME : " + uptime,
+    "┃𖤍│➣ MODE : " + (botMode === "public" ? "🌍 PUBLIC" : "🔒 SELF"),
+    bottom,
+    footer,
+    "",
+    "> ╭┈〔 𝙼𝙰𝙸𝙽 𝙼𝙴𝙽𝚄 〕",
+    line,
+    "┃𖤍│➣ " + PREFIX + stylizeCommand("menu"),
+    "┃𖤍│➣ " + PREFIX + stylizeCommand("info"),
+    "┃𖤍│➣ " + PREFIX + stylizeCommand("owner"),
+    "┃𖤍│➣ " + PREFIX + stylizeCommand("ping"),
+    "┃𖤍│➣ " + PREFIX + stylizeCommand("alive"),
+    "┃𖤍│➣ " + PREFIX + stylizeCommand("runtime"),
+    bottom,
+    footer,
+    ""
   ].join("\n");
 
-  let output = info + "\n\n";
-  for (const [category, items] of Object.entries(categories)) {
-    output += "┃  ۞ 〔 " + category + " 〕\n";
-    output += "┃  ۞  ┌──────────────⚡\n";
-    output += items.map(name => "┃  ۞  │ ➤ " + PREFIX + name).join("\n");
-    output += "\n┃  ۞  └──────────────⚡\n┃\n";
+  const ordered = [
+    ...order.filter(c => categories[c]),
+    ...Object.keys(categories).filter(c => !order.includes(c)).sort()
+  ];
+
+  for (const category of ordered) {
+    const items = categories[category];
+    if (!items || !items.length) continue;
+
+    output += "> ╭┈〔 " + category + " 𝙼𝙴𝙽𝚄 〕\n";
+    output += line + "\n";
+    output += items.map(name => "┃𖤍│➣ " + PREFIX + stylizeCommand(name)).join("\n");
+    output += "\n" + bottom + "\n" + footer + "\n\n";
   }
-  output += "┃  ۞  │ ➤ CHANNEL : " + BOT_CHANNEL_LINK + "\n";
-  output += "┃  ۞  │ ➤ GROUP : " + BOT_GROUP_LINK + "\n";
-  output += "┃  ۞  │ ➤ BOT DEV CREATED BY MADO\n";
-  output += "┗━━━━━━━━━━━━━━━━━━文";
+
+  output += "┃𖤍│➣ PAPA NOEL BOT";
+  output += "\n┃𖤍│➣ CREATED BY MADO\n";
+  output += footer;
 
   const bannerPath = new URL("./assets/papa-noel-banner.webp", import.meta.url);
   if (fs.existsSync(bannerPath)) {
-    await sock.sendMessage(chat, {
+    return await sock.sendMessage(chat, {
       image: fs.readFileSync(bannerPath),
       caption: output
     });
   } else {
-    await sock.sendMessage(chat, { text: output });
+    return await sock.sendMessage(chat, { text: output });
   }
 }, "Show the PAPA NOEL BOT dashboard");
+
+register("publishmenu", async ({ sock, chat }) => {
+  if (chat.endsWith("@g.us")) {
+    return sock.sendMessage(chat, {
+      text: "⚠️ Utilise .publishmenu en conversation privée."
+    });
+  }
+
+  const channelJid = "120363413497177702@newsletter";
+
+  try {
+    const sent = await commands.get("menu").handler({
+      sock,
+      chat: channelJid
+    });
+
+    const messageId = sent?.key?.id;
+
+    if (!messageId) {
+      return sock.sendMessage(chat, {
+        text: "⚠️ Publication envoyée, mais identifiant du message introuvable."
+      });
+    }
+
+    const serverId =
+      sent?.key?.server_id ||
+      await waitForNewsletterServerId(channelJid, messageId);
+
+    if (!serverId) {
+      return sock.sendMessage(chat, {
+        text: "⚠️ Le menu a été envoyé, mais WhatsApp n'a pas encore fourni son identifiant serveur. Vérifie la chaîne avant tout nouvel envoi."
+      });
+    }
+
+    console.log("✅ ACK NEWSLETTER :", serverId);
+
+    return sock.sendMessage(chat, {
+      text: "✅ Accusé de publication reçu dans MADO Dev Bot.\n\nIdentifiant serveur : " + serverId
+    });
+  } catch (error) {
+    console.error("❌ ERREUR PUBLICATION MENU:", error);
+    return sock.sendMessage(chat, {
+      text: "❌ Erreur : " + (error?.message || "inconnue")
+    });
+  }
+}, "Publish the menu in the official channel", "OWNER", true);
 register("ping", async ({ sock, chat }) => {
-  await sock.sendMessage(chat, { text: "🏓 Pong! PAPA NOEL is online." });
-}, "Check bot response");
+  const channelJid = "120363413497177702@newsletter";
+  const text = "🏓 Pong! PAPA NOEL is online.";
+
+  try {
+    const published = await sock.sendMessage(channelJid, { text });
+
+    if (!published?.key?.id || !published?.message) {
+      return sock.sendMessage(chat, {
+        text: "⚠️ Message publié, mais son contenu original est introuvable."
+      });
+    }
+
+    return await sock.sendMessage(chat, {
+      forward: published
+    });
+  } catch (error) {
+    console.error("Erreur transfert ping:", error);
+    return sock.sendMessage(chat, {
+      text: "❌ Échec du transfert : " + (error?.message || "erreur inconnue")
+    });
+  }
+}, "Publish and natively forward the ping from the official channel");
 
 register("alive", async ({ sock, chat }) => {
   await sock.sendMessage(chat, { text: `🎅 ${BOT_NAME} is alive and ready!\nPrefix: ${PREFIX}` });
@@ -114,7 +248,7 @@ register("runtime uptime", async ({ sock, chat }) => {
 }, "Show bot uptime");
 
 register("owner", async ({ sock, chat }) => {
-  await sock.sendMessage(chat, { text: OWNER_NUMBER ? `👑 Owner: +${OWNER_NUMBER}` : "Owner number is not configured yet." });
+  await sock.sendMessage(chat, { text: "👑 OWNER : MADO" });
 }, "Show bot owner");
 
 register("mode", async ({ sock, chat, args }) => {
@@ -194,10 +328,6 @@ register("hidetag", async ({ sock, chat, args, metadata }) => {
   await sock.sendMessage(chat, { text: args.join(" ") || "📢 Attention everyone!", mentions: members });
 }, "Send a hidden group mention", "GROUP", false, true);
 
-register("groupinfo", async ({ sock, chat }) => {
-  const meta = await sock.groupMetadata(chat);
-  await sock.sendMessage(chat, { text: `👥 *GROUP INFO*\nName: ${meta.subject}\nMembers: ${meta.participants.length}\nGroup ID: ${chat}` });
-}, "Show group details", "GENERAL", false, true);
 
 register("link grouplink", async ({ sock, chat }) => {
   const code = await sock.groupInviteCode(chat);
@@ -305,6 +435,27 @@ register("dice", async ({ sock, chat }) => {
   await sock.sendMessage(chat, { text: `🎲 You rolled a ${1 + Math.floor(Math.random() * 6)}` });
 }, "Roll a dice");
 
+
+register("pair", async ({ sock, chat, sender }) => {
+  if (chat.endsWith("@g.us")) {
+    await sock.sendMessage(chat, {
+      text: "🔒 Please use .pair in a private chat with PAPA NOEL."
+    });
+    return;
+  }
+
+  if (chat.endsWith("@g.us") || chat === "status@broadcast" || !sender) {
+    await sock.sendMessage(chat, {
+      text: "❌ Pairing is only available from your own private WhatsApp account."
+    });
+    return;
+  }
+
+  await sock.sendMessage(chat, {
+    text: "🎅 PAPA NOEL — DEVICE LINKING\\n\\nYour request has been received.\\n\\nThis version does not generate pairing codes. Never share your WhatsApp linking code."
+  });
+}, "Request secure device linking");
+
 registerExtraCommands(register);
 
 async function startBot() {
@@ -320,6 +471,33 @@ async function startBot() {
   });
 
   sock.ev.on("creds.update", saveCreds);
+
+  sock.ev.on("messages.update", updates => {
+    for (const item of updates || []) {
+      const key = item.key;
+      const serverId = item.update?.key?.server_id || key?.server_id;
+
+      if (
+        key?.remoteJid?.endsWith("@newsletter") &&
+        key?.id &&
+        serverId
+      ) {
+        const cacheKey = `${key.remoteJid}|${key.id}`;
+        newsletterServerIds.set(cacheKey, serverId);
+
+        if (newsletterServerIds.size > 100) {
+          const oldest = newsletterServerIds.keys().next().value;
+          newsletterServerIds.delete(oldest);
+        }
+
+        const waiter = newsletterServerWaiters.get(cacheKey);
+        if (waiter) waiter(serverId);
+
+        console.log("✅ ACK NEWSLETTER REÇU :", serverId);
+      }
+    }
+  });
+
 
   if (!state.creds.registered) {
     if (!PAIRING_NUMBER) {
@@ -343,8 +521,17 @@ async function startBot() {
   }
 
   sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
-    if (connection === "open") console.log(`🎅 ${BOT_NAME} connected successfully!`);
+    if (connection === "open") {
+      console.log(`🎅 ${BOT_NAME} connected successfully!`);
+
+    }
     if (connection === "close") {
+      console.log("===== DIAGNOSTIC DE CONNEXION =====");
+      console.log("Code:", lastDisconnect?.error?.output?.statusCode);
+      console.log("Erreur:", lastDisconnect?.error?.message);
+      console.log("Cause:", lastDisconnect?.error?.cause?.message);
+      console.log("===================================");
+
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code !== DisconnectReason.loggedOut) {
         console.log("Connection lost. Reconnecting...");
@@ -356,17 +543,96 @@ async function startBot() {
   });
 
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
+    console.log("📩 EVENEMENT MESSAGE:", type, "Nombre:", messages.length);
     if (type !== "notify" && type !== "append") return;
     for (const message of messages) {
       if (!message.message) continue;
       const chat = message.key.remoteJid;
-      if (!chat || chat === "status@broadcast") continue;
+      if (!chat) continue;
+
+      if (chat === "status@broadcast") {
+        if (message.key.fromMe) continue;
+
+        const settings = getStatusSettings();
+
+        if (settings.autoview) {
+          try {
+            await sock.readMessages([message.key]);
+            console.log("👁️ STATUS VU:", message.key.id);
+          } catch (error) {
+            console.error("Erreur Auto View:", error.message);
+          }
+        }
+
+        if (settings.autoreact && message.key.participant && message.key.id) {
+          const statusId = message.key.participant + ":" + message.key.id;
+
+          try {
+            const alreadyReacted = (settings.reacted || []).includes(statusId);
+
+            if (!alreadyReacted) {
+              await sock.sendMessage("status@broadcast", {
+                react: {
+                  text: "❤️",
+                  key: message.key
+                }
+              });
+
+              rememberStatusReaction(statusId);
+              console.log("❤️ STATUS RÉAGI:", message.key.id);
+            }
+          } catch (error) {
+            console.error("Erreur Auto React:", error.message);
+          }
+        }
+
+        continue;
+      }
       const sender = message.key.fromMe ? jidNormalizedUser(sock.user.id) : jidNormalizedUser(message.key.participant || message.key.remoteJid);
-      const raw = message.message.conversation ||
-        message.message.extendedTextMessage?.text ||
-        message.message.imageMessage?.caption ||
-        message.message.videoMessage?.caption || "";
+      // Déballer les messages WhatsApp enveloppés
+      let content = message.message;
+      for (let i = 0; i < 6 && content; i++) {
+        const wrapped =
+          content.ephemeralMessage?.message ||
+          content.viewOnceMessage?.message ||
+          content.viewOnceMessageV2?.message ||
+          content.viewOnceMessageV2Extension?.message ||
+          content.documentWithCaptionMessage?.message;
+        if (!wrapped) break;
+        content = wrapped;
+      }
+
+      const raw = String(
+        content?.conversation ||
+        content?.extendedTextMessage?.text ||
+        content?.imageMessage?.caption ||
+        content?.videoMessage?.caption ||
+        content?.documentMessage?.caption ||
+        content?.buttonsResponseMessage?.selectedButtonId ||
+        content?.listResponseMessage?.singleSelectReply?.selectedRowId ||
+        content?.templateButtonReplyMessage?.selectedId ||
+        ""
+      ).trim();
+
+      console.log("📨 MESSAGE LU:", JSON.stringify(raw), "| fromMe:", message.key.fromMe);
+      console.log("🧪 TYPES REÇUS:", Object.keys(message.message || {}));
+      console.log("🧪 CONTENU:", JSON.stringify({
+        conversation: Boolean(message.message?.conversation),
+        extendedText: Boolean(message.message?.extendedTextMessage),
+        image: Boolean(message.message?.imageMessage),
+        video: Boolean(message.message?.videoMessage),
+        document: Boolean(message.message?.documentMessage)
+      }));
+
+      console.log("🧪 PREFIX:", JSON.stringify(PREFIX));
+      console.log("🧪 RAW:", JSON.stringify(raw));
+      console.log("🧪 MATCH:", raw.startsWith(PREFIX));
+      console.log("🧪 FROM ME:", message.key.fromMe);
+      console.log("🧪 BOT MODE:", botMode);
+
       if (!raw.startsWith(PREFIX)) continue;
+
+      console.log("🟢 PRÉFIXE ACCEPTÉ");
 
       if (botMode === "self" && !message.key.fromMe) {
         await sock.sendMessage(chat, { text: "🔒 PAPA NOEL BOT is currently in SELF mode.\n\nOnly the WhatsApp account linked to this bot can use commands.\n\nSwitch to PUBLIC mode to allow everyone to use the bot." });
@@ -374,10 +640,17 @@ async function startBot() {
       }
 
       const [name, ...args] = raw.slice(PREFIX.length).trim().split(/\s+/);
-      const command = commands.get((name || "").toLowerCase());
+      const commandName = (name || "").toLowerCase();
+      const command = commands.get(commandName);
+
+      console.log("🔎 COMMANDE:", commandName);
+      console.log("🔎 TROUVÉE:", Boolean(command));
+      console.log("🔎 DESTINATION:", chat);
+
       if (!command) continue;
 
       try {
+        console.log("▶️ EXÉCUTION:", commandName);
         const isGroup = chat.endsWith("@g.us");
         if (command.groupOnly && !isGroup) {
           await sock.sendMessage(chat, { text: "This command can only be used in groups." });
@@ -403,15 +676,67 @@ async function startBot() {
           await sock.sendMessage(chat, { text: "⛔ Only group admins can use this command." });
           continue;
         }
-        if (command.category === "GROUP" && !isAdmin && !owner) {
+        const readOnlyGroupCommands = new Set([
+          "admins", "members", "membercount", "groupname", "groupdesc",
+          "groupowner", "groupjid", "groupadmins", "groupmembers",
+          "groupadmincount", "groupmemberscount", "groupadminslist",
+          "groupmemberlist", "groupdescription", "groupjidinfo",
+          "groupstats", "grouptype", "groupstatus", "grouprules",
+          "grouphelp", "groupcommands", "groupactivity", "groupprivacy",
+          "groupcreated", "groupinvite", "groupinvitecode"
+        ]);
+        const isReadOnlyGroupCommand = readOnlyGroupCommands.has(commandName);
+
+        if (command.category === "GROUP" && !isReadOnlyGroupCommand && !isAdmin && !owner) {
           await sock.sendMessage(chat, { text: "⛔ Only group admins can use this command." });
           continue;
         }
-        if (command.category === "GROUP" && !isBotAdmin && !["groupinfo", "tagall", "hidetag", "jid"].includes(name.toLowerCase())) {
+        if (command.category === "GROUP" && !isBotAdmin &&
+            !isReadOnlyGroupCommand &&
+            !["groupinfo", "tagall", "hidetag", "jid"].includes(commandName)) {
           await sock.sendMessage(chat, { text: "⚠️ Please make the bot a group admin first." });
           continue;
         }
+        const reactionByCategory = {
+          GENERAL: "⚡",
+          MATH: "🧮",
+          GROUP: "👥",
+          GROUPINFO: "👥",
+          TEXT: "✍️",
+          FUN: "🎉",
+          RANDOM: "🎲",
+          DATE: "📅",
+          CONVERT: "🔄",
+          ADMIN: "🛡️",
+          OWNER: "👑"
+        };
+
+        const reactionByCommand = {
+          menu: "📜",
+          help: "📜",
+          ping: "🏓",
+          alive: "💚",
+          group: "👥",
+          channel: "📢",
+          info: "ℹ️",
+          mode: "⚙️",
+          owner: "👑"
+        };
+
+        const emoji = reactionByCommand[commandName] ||
+          reactionByCategory[String(command.category || "GENERAL").toUpperCase()] ||
+          "✨";
+
+        try {
+          await sock.sendMessage(chat, {
+            react: { text: emoji, key: message.key }
+          });
+        } catch (reactionError) {
+          console.log("Reaction unavailable:", reactionError.message);
+        }
+
         await command.handler({ sock, chat, sender, message, args, metadata, owner, commandCount: commands.size, startedAt, prefix: PREFIX });
+        console.log("✅ COMMANDE TERMINÉE:", commandName);
       } catch (error) {
         console.error(`Command .${name} failed:`, error?.message || error);
         await sock.sendMessage(chat, { text: "❌ Command failed. Check the bot logs and try again." });
