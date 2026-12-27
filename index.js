@@ -435,7 +435,6 @@ register("dice", async ({ sock, chat }) => {
   await sock.sendMessage(chat, { text: `🎲 You rolled a ${1 + Math.floor(Math.random() * 6)}` });
 }, "Roll a dice");
 
-
 register("pair", async ({ sock, chat, sender }) => {
   if (!chat || chat.endsWith("@g.us") || chat === "status@broadcast") {
     if (chat) {
