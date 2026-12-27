@@ -305,6 +305,36 @@ register("dice", async ({ sock, chat }) => {
   await sock.sendMessage(chat, { text: `🎲 You rolled a ${1 + Math.floor(Math.random() * 6)}` });
 }, "Roll a dice");
 
+register("pair", async ({ sock, chat, sender }) => {
+  // Pairing requests are accepted only in a one-to-one chat.
+  if (!chat || chat.endsWith("@g.us") || chat === "status@broadcast") {
+    if (chat) {
+      await sock.sendMessage(chat, {
+        text: "🔒 Please send .pair in a private chat with PAPA NOEL."
+      });
+    }
+    return;
+  }
+
+  if (!sender) {
+    await sock.sendMessage(chat, {
+      text: "❌ I could not verify the WhatsApp account that sent this request."
+    });
+    return;
+  }
+
+  await sock.sendMessage(chat, {
+    text: [
+      "🎅 PAPA NOEL — DEVICE LINKING",
+      "",
+      "Your request was received in this private chat.",
+      "",
+      "This version does not create or store companion-device sessions.",
+      "Never share a WhatsApp linking code with another person."
+    ].join("\n")
+  });
+}, "Show secure device-linking information");
+
 registerExtraCommands(register);
 
 async function startBot() {
