@@ -3,3 +3,17 @@ session/
 .env
 npm-debug.log*
 bot-mode.json
+
+# Sessions WhatsApp et sauvegardes privées
+session-*/
+session-ancien-*/
+session-backup-*/
+backup*/
+*.backup
+*.backup-*
+*.before-debug
+
+# Secrets et fichiers locaux
+.env.*
+!.env.example
+data/
